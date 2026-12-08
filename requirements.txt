@@ -7,3 +7,4 @@ scikit-learn>=1.4
 lightgbm>=4.0
 matplotlib>=3.8
 jupyter
+xgboost>=2.0
