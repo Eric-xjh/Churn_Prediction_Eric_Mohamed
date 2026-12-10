@@ -1,0 +1,423 @@
+\documentclass[10pt, aspectratio=169, table]{beamer}
+
+% --- DESIGN & THEME ---
+\usetheme{metropolis}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+
+% "Deep Tech" colour palette
+\definecolor{primary}{RGB}{15, 32, 54}     % night blue
+\definecolor{accent}{RGB}{0, 173, 181}     % modern cyan
+\definecolor{bannerbg}{RGB}{245, 245, 245} % very light grey for the banner
+
+% --- TITLE PAGE AND BANNER READABILITY ---
+\setbeamercolor{title}{fg=white}
+\setbeamercolor{subtitle}{fg=accent}
+\setbeamercolor{author}{fg=white!80}
+\setbeamercolor{date}{fg=white!80}
+\setbeamercolor{institute}{fg=white!80}
+
+\setbeamercolor{palette primary}{bg=primary, fg=white}
+\setbeamercolor{frametitle}{bg=primary, fg=white}
+\setbeamercolor{progress bar}{fg=accent, bg=gray!30}
+\setbeamercolor{block title}{bg=primary!10, fg=primary}
+\setbeamercolor{block body}{bg=primary!5, fg=black}
+\setbeamercolor{frame numbering}{fg=primary}
+
+% --- PACKAGES ---
+\usepackage[english]{babel}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{textcomp}
+\usepackage{amsmath, amssymb, booktabs, lmodern, tikz, xcolor}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{positioning, arrows.meta}
+
+\newcommand{\feat}[1]{\texttt{#1}}
+\newcommand{\figcap}[1]{{\footnotesize\textcolor{primary!90}{\textit{#1}}}}
+
+% --- TITLE INFORMATION ---
+\title{Churn Prediction on Music-Streaming Logs}
+\subtitle{Predicting cancellations in the next 10 days}
+\author{Mohamed Elgamil - Eric Xu}
+\institute{\textbf{Python for Data Science}}
+\date{December 14th 2026}
+
+% ==============================================================================
+% --- LIGHT BANNER ON EVERY SLIDE ---
+% ==============================================================================
+\makeatletter
+\newcommand{\bannerleftmargin}{\beamer@leftmargin} % same left margin as the slide text
+\makeatother
+\addtobeamertemplate{background canvas}{}{%
+    \begin{tikzpicture}[remember picture, overlay]
+        % 1. Banner background (light grey rectangle)
+        \fill[bannerbg] (current page.south west) rectangle ([yshift=1.1cm]current page.south east);
+        % 2. Upper separation line (cyan accent)
+        \draw[accent, thick] ([yshift=1.1cm]current page.south west) -- ([yshift=1.1cm]current page.south east);
+        % 3. Authors (left)
+        \node[anchor=west, xshift=\bannerleftmargin, yshift=0.55cm, inner sep=0pt, text=primary, font=\tiny\bfseries] at (current page.south west) {
+            Mohamed Elgamil - Eric Xu
+        };
+        % 4. Project information (centre-right)
+        \node[anchor=east, xshift=-1.5cm, yshift=0.55cm, text=primary!70, font=\tiny\bfseries] at (current page.south east) {
+            Churn prediction | Music-streaming logs
+        };
+    \end{tikzpicture}%
+}
+% ==============================================================================
+
+\begin{document}
+
+% ------------------------------------------------------------------------------
+% 1. Title
+% ------------------------------------------------------------------------------
+{
+\setbeamercolor{background canvas}{bg=primary}
+\begin{frame}[plain]
+    \titlepage
+\end{frame}
+}
+
+% ------------------------------------------------------------------------------
+% 2. Problem statement
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{The challenge}
+\begin{columns}[T]
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Data}
+    \begin{itemize}
+      \item Activity logs of a music-streaming service, 1 Oct -- 20 Nov 2018
+      \item One event = page, timestamp, session, level (\emph{free} / \emph{paid})
+      \item Train: 17.5\,M events, 19,140 users
+      \item Test: 4.4\,M events, 2,903 \textbf{other} users
+    \end{itemize}
+    \end{block}
+  \end{column}
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Task}
+    \begin{itemize}
+      \item Will a test user reach \feat{Cancellation Confirmation} in the \textbf{10 days after 20 Nov}?
+      \item Only about \textbf{5\%} churn: very imbalanced classes
+      \item Metric: balanced accuracy
+    \end{itemize}
+    \vspace{-0.2cm}
+    \[\mathrm{BA} = \tfrac{1}{2}\left(\mathrm{TPR} + \mathrm{TNR}\right)\]
+    \end{block}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 3. Why fit-and-predict fails + pipeline
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{Why a simple fit-and-predict does not work}
+\begin{itemize}
+  \item \textbf{No training table:} 17.5\,M raw events, not one labelled row per user
+  \item \textbf{The target is in the future:} test users have not cancelled yet
+  \item \textbf{Data leakage is easy:} a feature computed one day too late already sees the cancellation
+\end{itemize}
+
+\vspace{0.5cm}
+\centering
+\begin{tikzpicture}[
+    box/.style={draw, rounded corners=1.5pt, align=center, font=\scriptsize,
+                inner sep=3pt, text width=1.75cm, minimum height=1.05cm},
+    inp/.style={box, draw=primary, fill=primary!8},
+    mod/.style={box, draw=accent!80!black, fill=accent!8},
+    arr/.style={-{Stealth[length=1.6mm]}, thick, primary}]
+  \node[inp] (raw) {\textbf{Raw logs}\\17.5\,M / 4.4\,M events};
+  \node[mod, right=3.5mm of raw] (clean) {\textbf{Cleaning}\\daily \& static tables};
+  \node[mod, right=3.5mm of clean] (cut) {\textbf{34 cutoffs}\\514k rows};
+  \node[mod, right=3.5mm of cut] (feat) {\textbf{289 features}\\past only};
+  \node[mod, right=3.5mm of feat] (lgb) {\textbf{LightGBM}\\5 seeds};
+  \node[inp, right=3.5mm of lgb] (sub) {\textbf{Submission}\\mean-prob.\ threshold};
+  \draw[arr] (raw) -- (clean);
+  \draw[arr] (clean) -- (cut);
+  \draw[arr] (cut) -- (feat);
+  \draw[arr] (feat) -- (lgb);
+  \draw[arr] (lgb) -- (sub);
+\end{tikzpicture}
+
+\vspace{0.15cm}
+\figcap{Figure 1. Our pipeline, implemented in three notebooks: cleaning and cutoffs, features, model.}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 4. Simulated cutoffs
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{Reproducing the test situation: 34 simulated cutoffs}
+\begin{columns}[c]
+  \begin{column}{0.46\textwidth}
+    \centering
+    \begin{tikzpicture}[font=\scriptsize, scale=0.85, transform shape]
+      \draw[thick,-{Stealth[length=1.8mm]}] (0,0) -- (7.0,0) node[right] {time};
+      \fill[primary!12] (0,-0.22) rectangle (4.4,0.22);
+      \fill[accent!25] (4.4,-0.22) rectangle (6.3,0.22);
+      \draw[thick] (4.4,-0.35) -- (4.4,0.35) node[above] {cutoff $T$};
+      \draw (6.3,-0.3) -- (6.3,0.3) node[above] {$T{+}10$\,d};
+      \node at (2.2,0) {features: before $T$};
+      \node at (5.35,0) {target};
+      \draw (0,-0.3) -- (0,0.3) node[above] {1 Oct};
+    \end{tikzpicture}
+
+    \vspace{0.3cm}
+    \raggedright\small
+    \begin{itemize}
+      \item Train: $T$ = 8 Oct, 9 Oct, \dots, 10 Nov
+      \item Test: $T$ = 20 Nov, same code
+      \item Only users still active at $T$
+      \item 514,037 rows, \textbf{5.16\%} churn
+    \end{itemize}
+  \end{column}
+  \begin{column}{0.52\textwidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[width=\linewidth, height=4.6cm, font=\scriptsize,
+          ymin=0, ymax=7.5, ylabel={10-day churn (\%)}, xlabel={cutoff date},
+          xmin=0, xmax=33, xtick={0,7,14,21,28,33},
+          xticklabels={8 Oct,15 Oct,22 Oct,29 Oct,5 Nov,10 Nov},
+          grid=major, grid style={gray!20}, every axis plot/.append style={thick}]
+        \addplot[accent!80!black, mark=*, mark size=0.9pt] coordinates {
+          (0,6.68)(1,6.54)(2,6.30)(3,5.79)(4,5.34)(5,5.22)(6,5.34)(7,5.57)(8,5.58)(9,5.67)
+          (10,5.37)(11,5.10)(12,5.03)(13,5.29)(14,5.36)(15,5.34)(16,5.41)(17,5.16)(18,4.86)(19,4.62)
+          (20,4.92)(21,5.23)(22,5.23)(23,5.08)(24,4.92)(25,4.59)(26,4.38)(27,4.54)(28,4.76)(29,4.94)
+          (30,4.88)(31,4.60)(32,4.28)(33,4.34)};
+      \end{axis}
+    \end{tikzpicture}
+
+    \figcap{Figure 2. Churn rate is stable across cutoffs (6.7\% to 4.3\%).}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 5. How users cancel
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{How users cancel}
+\centering
+Every cancellation comes \textbf{just after one of four pages}.
+
+\vspace{0.2cm}
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{>{\bfseries\color{primary}}l l r r r}
+  \toprule
+  \rowcolor{primary!10}
+  Page & Level & Visits & Followed by a cancel & Share of all cancels \\
+  \midrule
+  Downgrade   & paid & 124,248 & 1.44\% & \textbf{41.9\%} \\
+  Roll Advert & free & 269,627 & 0.36\% & \textbf{22.9\%} \\
+  Roll Advert & paid &  15,210 & 2.11\% &  7.5\% \\
+  Settings    & free &  26,137 & 0.80\% &  4.9\% \\
+  Settings    & paid &  75,054 & 0.67\% & 11.8\% \\
+  Thumbs Down & free &  42,692 & 0.48\% &  4.8\% \\
+  Thumbs Down & paid & 122,272 & 0.22\% &  6.2\% \\
+  \bottomrule
+\end{tabular}
+
+\vspace{0.2cm}
+\normalsize
+Frequent visits $\Rightarrow$ more chances to cancel, but rates stay low ($\leq$ 2.1\%).
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 6. Features
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{289 behavioural features, computed before $T$}
+\begin{columns}[c]
+  \begin{column}{0.6\textwidth}
+    \footnotesize
+    \renewcommand{\arraystretch}{1.25}
+    \begin{tabular}{>{\bfseries\color{primary}}l l}
+      \toprule
+      \rowcolor{primary!10}
+      Family & Content \\
+      \midrule
+      Window counts & pages, sessions, listening time \\
+      Ratios        & adverts, thumbs, downgrades per song \\
+      Trends        & last 7 days vs.\ history \\
+      Recency       & days since last key-page visit \\
+      Sessions      & last session, gaps between sessions \\
+      Profile       & level, paid share, gender, device \\
+      \bottomrule
+    \end{tabular}
+
+    \vspace{0.1cm}
+    \figcap{Windows: last 1, 3, 7, 14, 21 days and whole history.}
+
+  \end{column}
+  \begin{column}{0.36\textwidth}
+    \begin{block}{Left out}
+    \small
+    \begin{itemize}
+      \item Anonymous events: absent from train
+      \item Names, song, state: noise
+      \item Events after $T$: data leakage
+    \end{itemize}
+    \end{block}
+  \end{column}
+\end{columns}
+
+\vspace{0.4cm}
+\centering
+The four pages appear in every family.
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 7. Validation + algorithm choice
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{Validation without data leakage, and model choice}
+\begin{columns}[c]
+  \begin{column}{0.52\textwidth}
+    \begin{block}{Validation protocol}
+    \begin{itemize}
+      \item 3 validation dates $V$: 31 Oct, 5 Nov, 10 Nov
+      \item 5 folds of \textbf{users}: never in train and validation together
+      \item Train only on cutoffs $\leq V - 10$ days
+    \end{itemize}
+    \end{block}
+  \end{column}
+  \begin{column}{0.42\textwidth}
+    \centering
+    \renewcommand{\arraystretch}{1.3}
+    \begin{tabular}{>{\color{primary}}l c}
+      \toprule
+      \rowcolor{primary!10}
+      \textbf{Algorithm} & \textbf{BA} \\
+      \midrule
+      Logistic regression & 0.674 \\
+      Random forest       & 0.688 \\
+      XGBoost             & 0.704 \\
+      \textbf{LightGBM}   & \textbf{0.704} \\
+      \bottomrule
+    \end{tabular}
+
+    \vspace{0.15cm}
+    \figcap{Validation date 10 Nov, 5 user folds.}
+  \end{column}
+\end{columns}
+
+\vspace{0.4cm}
+\centering
+LightGBM: tied with XGBoost, handles categorical and missing values directly.
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 8. Hyperparameters + threshold
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{Hyperparameters and decision threshold}
+\begin{columns}[T]
+  \begin{column}{0.52\textwidth}
+    \centering
+    \small
+    \renewcommand{\arraystretch}{1.25}
+    \begin{tabular}{>{\color{primary}}l r}
+      \toprule
+      \rowcolor{primary!10}
+      \textbf{Parameter} & \textbf{Value} \\
+      \midrule
+      \feat{num\_leaves} & 7 \\
+      \feat{min\_child\_samples} & 500 \\
+      learning rate $\times$ rounds & 0.01 $\times$ 800 \\
+      feature / bagging fraction & 0.5 / 0.8 \\
+      L2 penalty / min.\ hessian & 10 / 5 \\
+      \bottomrule
+    \end{tabular}
+
+    \vspace{0.2cm}
+    \raggedright
+    \begin{itemize}
+      \item Cautious manual settings against \textbf{overfitting}
+      \item Optuna (60 trials): same BA (0.697 vs.\ 0.696) \\ $\Rightarrow$ manual settings kept
+    \end{itemize}
+  \end{column}
+  \begin{column}{0.44\textwidth}
+    \begin{block}{Threshold}
+    \begin{itemize}
+      \item 0.5 would flag almost nobody
+      \item BA: missing a churner costs much more than a false alarm
+      \item Threshold = \textbf{mean predicted probability} (0.067), nothing to tune
+    \end{itemize}
+    \end{block}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 9. Results
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{Results}
+\begin{columns}[c]
+  \begin{column}{0.36\textwidth}
+    \centering
+    \renewcommand{\arraystretch}{1.25}
+    \begin{tabular}{>{\color{primary}}l c}
+      \toprule
+      \rowcolor{primary!10}
+      \textbf{Validation date} & \textbf{BA} \\
+      \midrule
+      31 October  & 0.686 \\
+      5 November  & 0.698 \\
+      10 November & 0.704 \\
+      \midrule
+      \textbf{Mean} & \textbf{0.696} \\
+      \bottomrule
+    \end{tabular}
+
+    \vspace{0.4cm}
+    \raggedright\small
+    \begin{itemize}
+      \item Stable across dates ($<$ 0.02)
+      \item Test: 1,034 / 2,904 users flagged (35.6\%)
+    \end{itemize}
+  \end{column}
+  \begin{column}{0.6\textwidth}
+    \centering
+    \begin{tikzpicture}
+      \begin{axis}[xbar, width=0.88\linewidth, height=5.6cm, font=\scriptsize,
+          bar width=3.6pt, xmin=0, xmax=0.14, xlabel={share of total gain},
+          symbolic y coords={roll\_advert\_21d,thumbs\_down\_per\_song,downgrade\_per\_song,seen\_frac,thumbs\_down\_all,paid\_share,thumbs\_down\_14d,level,n\_sessions\_14d,mean\_gap\_h,thumbs\_up\_per\_song,roll\_advert\_all,roll\_advert\_per\_day,thumbs\_down\_per\_day,roll\_advert\_per\_song,thumbs\_down\_21d},
+          ytick=data, y tick label style={font=\tiny\ttfamily},
+          xticklabel style={/pgf/number format/fixed},
+          grid=major, grid style={gray!20}, enlarge y limits=0.04]
+        \addplot[fill=accent!80!black, draw=none] coordinates {
+          (0.0201,roll\_advert\_21d)(0.0202,thumbs\_down\_per\_song)(0.0209,downgrade\_per\_song)(0.0240,seen\_frac)
+          (0.0240,thumbs\_down\_all)(0.0261,paid\_share)(0.0272,thumbs\_down\_14d)(0.0294,level)
+          (0.0330,n\_sessions\_14d)(0.0371,mean\_gap\_h)(0.0576,thumbs\_up\_per\_song)(0.0587,roll\_advert\_all)
+          (0.0588,roll\_advert\_per\_day)(0.0764,thumbs\_down\_per\_day)(0.0772,roll\_advert\_per\_song)(0.1224,thumbs\_down\_21d)};
+      \end{axis}
+    \end{tikzpicture}
+
+    \figcap{Figure 3. Top 16 features: thumbs down and adverts dominate.}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------------------
+% 10. Conclusion
+% ------------------------------------------------------------------------------
+\begin{frame}[c]{Interpretation and limits}
+\begin{columns}[T]
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Interpretation}
+    \begin{itemize}
+      \item Most of the work: \textbf{setting up the problem} (cutoffs, validation)
+      \item Library and hyperparameters changed the scores very little
+      \item More complex variants: $<$ 0.01 of BA $\Rightarrow$ simplest version kept
+    \end{itemize}
+    \end{block}
+  \end{column}
+  \begin{column}{0.48\textwidth}
+    \begin{block}{Limits and future work}
+    \begin{itemize}
+      \item At most 2.1\% of visits to a key page end in a cancel: part of churn is unpredictable
+      \item Only navigation logs: prices, promotions or surveys would help
+    \end{itemize}
+    \end{block}
+  \end{column}
+\end{columns}
+\end{frame}
+
+\end{document}

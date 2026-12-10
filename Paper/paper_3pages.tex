@@ -1,0 +1,477 @@
+%% =====================================================================
+%%  Churn Prediction Challenge -- Scientific Paper (3 pages)
+%%  Approach (with justifications) and results of the final version:
+%%  LightGBM on 289 behavioural features.
+%% =====================================================================
+\documentclass[10pt,a4paper,twocolumn]{article}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+%% ---------- Encoding, fonts, typography ----------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{newtxtext,newtxmath}   % Times-like text + matching math (research-article look)
+\usepackage{iftex}
+\ifPDFTeX\usepackage[protrusion=true,expansion=true]{microtype}  % pdfLaTeX (Overleaf default)
+\else\usepackage[protrusion=true]{microtype}\fi                 % XeLaTeX / Tectonic
+\usepackage{csquotes}
+
+%% ---------- Page geometry (tight but readable) ----------
+\usepackage[a4paper,top=1.5cm,bottom=1.7cm,left=1.5cm,right=1.5cm,
+            headheight=12pt,footskip=0.9cm]{geometry}
+\setlength{\columnsep}{0.6cm}
+\setlength{\parskip}{0pt}
+\setlength{\parindent}{1em}
+\linespread{0.98}
+\raggedbottom
+
+%% ---------- Math, tables, figures, units ----------
+\usepackage{amsmath,mathtools,bm}   % amssymb omitted: newtxmath already provides its symbols
+\usepackage{booktabs,array,multirow,tabularx}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage[font=footnotesize,labelfont=bf,skip=2pt]{caption}
+\usepackage{subcaption}
+\usepackage{siunitx}
+\sisetup{round-mode=places,round-precision=3,detect-all}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=1.2em,itemsep=0pt,topsep=1pt}
+
+%% ---------- Plots (pgfplots / TikZ for native figures) ----------
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+
+%% ---------- Headings: compact, Roman section numbers ----------
+\usepackage{titlesec}
+\renewcommand{\thesection}{\Roman{section}}
+\renewcommand{\thesubsection}{\thesection.\Alph{subsection}}
+\titleformat{\section}{\large\bfseries\scshape}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{6pt}{3pt}
+\titlespacing*{\subsection}{0pt}{4pt}{2pt}
+
+%% ---------- Header / footer ----------
+\usepackage{fancyhdr}
+\usepackage{lastpage}
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.3pt}
+\fancyhead[L]{\footnotesize\textit{Churn Prediction Challenge -- Music streaming}}
+\fancyhead[R]{\footnotesize Team \teamname}
+\fancyfoot[C]{\footnotesize Page \thepage\ of \pageref{LastPage}}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\footnotesize Page \thepage\ of \pageref{LastPage}}}
+
+%% ---------- Links & references ----------
+\usepackage[hidelinks]{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,
+            urlcolor=blue!60!black,pdftitle={Churn Prediction -- Scientific Paper}}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+%% ---------- Helpers ----------
+\newcommand{\teamname}{Mohamed \& Eric}
+\newcommand{\todo}[1]{{\color{red}[\textbf{TODO:} #1]}}   % remove all before submitting
+\newcommand{\feat}[1]{\texttt{\small #1}}
+
+%% ---------- Page-limit guard (warns in the log if > 4 pages) ----------
+\AtEndDocument{\clearpage
+  \ifnum\value{page}>5
+    \PackageWarningNoLine{paper}{PAGE LIMIT EXCEEDED: more than 4 pages!}%
+  \fi}
+
+%% =====================================================================
+\begin{document}
+
+%% ---------- Title block (spans both columns) ----------
+\twocolumn[{%
+  \begin{center}
+    {\LARGE\bfseries Predicting 10-day churn from music-streaming logs\\
+     with simulated snapshots and behavioural features\par}
+    \vspace{4pt}
+    {\normalsize Mohamed Elgamil, Eric Xu\par}
+    \vspace{2pt}
+    {\footnotesize \href{https://github.com/Eric-xjh/Churn_Prediction_Mohamed_Eric}{Churn\_Prediction\_Mohamed\_Eric github repo}\par}
+  \end{center}
+  \vspace{-2pt}
+  \hrule\vspace{4pt}
+  \begin{center}\begin{minipage}{0.93\textwidth}
+    \footnotesize\textbf{Abstract.}~%
+We predict which users of a music-streaming platform will cancel their subscription in the 10 days after
+20 November 2018. We use 17.5 million training events (19,140 users) and 4.4 million test events
+(2,903 users). To avoid data leakage, we rebuild the test situation at 34 daily cutoff dates in the training
+period: features are computed only from events before each cutoff. This gives 514,037 training rows. In the
+logs, every cancellation comes just after one of four pages (Downgrade, Roll Advert, Settings, Thumbs Down).
+Our 289 behavioural features therefore count visits to these pages over several time windows, together with
+activity, trends, recency, sessions and profile. The model is a strongly regularised LightGBM. We validate it
+on user folds, training only on earlier cutoffs, and the decision threshold is the mean predicted probability.
+Cross-validation gives a balanced accuracy of 0.696.
+    \par\smallskip
+    \textbf{Keywords:} churn prediction, feature engineering, gradient boosting, temporal validation, data leakage, balanced accuracy.
+  \end{minipage}\end{center}
+  \vspace{2pt}\hrule\vspace{8pt}
+}]
+
+%% =====================================================================
+\section{Overview}\label{sec:overview}
+%% =====================================================================
+
+\subsection{Problem statement}
+The data are activity logs of a music-streaming service from 1 October to 20 November 2018. They record every
+song played, thumbs up or down, advert, visit to the settings, upgrade or downgrade, with a timestamp, a
+session and the subscription level (\emph{free} or \emph{paid}). Train and test cover the same period but
+different users. For each test user, we must predict whether they will reach the page
+\feat{Cancellation Confirmation} in the 10 days after 20 November. No test user has cancelled yet. Only about
+5\% of users churn in a 10-day window, so the classes are very imbalanced and the metric is the balanced
+accuracy
+\begin{equation}
+\mathrm{BA} = \tfrac{1}{2}\left(\mathrm{TPR} + \mathrm{TNR}\right),
+\label{eq:ba}
+\end{equation}
+where TPR is the share of churners detected and TNR the share of non-churners correctly left aside. Both
+classes have the same weight.
+
+\subsection{Why a simple fit-and-predict does not work}
+This is a binary classification problem, but a direct \emph{fit and predict} does not work here, for several
+reasons:
+\begin{itemize}
+  \item \textbf{There is no training table.} The data are 17.5 million raw events, not one labelled row per
+        user. We have to decide what a training example is. The obvious choice (one row per user with the
+        whole history) mixes past and future.
+  \item \textbf{The target is in the future.} Test users have not cancelled yet: we only see their past up to
+        20 November. The model must learn ``past behaviour $\rightarrow$ next 10 days'', but the raw logs
+        contain no such examples, so we have to build them.
+  \item \textbf{Data leakage is easy.} The same user appears at many dates, and a feature computed one day too
+        late already sees the cancellation. A random split then gives very good validation scores that
+        collapse on the test set.
+\end{itemize}
+
+\subsection{Proposed solution}
+For each test user, we see the history up to 20 November and must predict the next 10 days. We build the same
+kind of snapshot at 34 dates of the training period (\cref{sec:cutoffs}). We describe each user at each date
+with behavioural features based on the way users cancel (\cref{sec:mechanism,sec:features}). Finally, we
+train a regularised gradient-boosting model, with a validation scheme and a threshold designed for balanced
+accuracy (\cref{sec:model}). \Cref{fig:pipeline} summarises the pipeline.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      box/.style={draw, rounded corners=1.5pt, align=center, font=\scriptsize,
+                  inner sep=3pt, text width=3.5cm},
+      inp/.style={box, draw=red!60!black, fill=red!5},
+      mod/.style={box, draw=blue!50!black, fill=blue!5},
+      arr/.style={-{Stealth[length=1.8mm]}, thick}]
+    \node[inp] (raw) {\textbf{Raw logs}\\17.5\,M train / 4.4\,M test events};
+    \node[mod, right=4mm of raw] (clean) {\textbf{Cleaning}\\daily \& static tables};
+    \node[mod, below=5mm of clean] (cut) {\textbf{34 simulated cutoffs}\\514{,}037 user $\times$ date rows};
+    \node[mod, left=4mm of cut] (feat) {\textbf{289 features}\\past events only};
+    \node[mod, below=5mm of feat] (lgb) {\textbf{LightGBM}\\regularised, 5 seeds};
+    \node[inp, right=4mm of lgb] (sub) {\textbf{Submission}\\threshold = mean probability};
+    \draw[arr] (raw) -- (clean);
+    \draw[arr] (clean) -- (cut);
+    \draw[arr] (cut) -- (feat);
+    \draw[arr] (feat) -- (lgb);
+    \draw[arr] (lgb) -- (sub);
+  \end{tikzpicture}
+  \caption{Pipeline of the final version. Each step is one notebook of the repository.}
+  \label{fig:pipeline}
+\end{figure}
+
+%% =====================================================================
+\section{Scientific Approach}\label{sec:approach}
+%% =====================================================================
+
+\subsection{Data preparation}
+We aggregate the logs once into two tables. The daily table has one row per user and day (events, sessions,
+listening time, visits to each of the 18 pages, subscription level, cancellations). The static table contains
+gender, device and browser (parsed from the user agent) and registration date. All features are computed
+from these two tables, so building the 34 snapshots is fast.
+
+\subsection{What we left out, and why}\label{sec:dropped}
+\Cref{tab:dropped} lists the data we did not use. Our main rule was that a feature must be computed in the
+same way on the training cutoffs and on the test date.
+
+\begin{table}[ht]
+\centering
+\caption{Data left out of the model and the reason for each choice.}
+\label{tab:dropped}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.55cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Left out & Why \\
+\midrule
+Anonymous events (\emph{Logged Out}, \emph{Guest}; 15\% of test events) & not in the training logs: a
+feature built on them would exist only at prediction time, so the model could never learn to use it \\
+First and last names & personal data, no predictive value \\
+\feat{status}, \feat{method}, \feat{song} & technical codes or free text with too many values; the useful
+information is already in \feat{page} \\
+\feat{state} (about 50 levels) & too many levels for a very small signal; it would mostly add noise \\
+Events on or after the cutoff $T$ & they describe the future: using them would be data leakage \\
+Users who cancelled before $T$ & they cannot churn any more, and no test user has cancelled yet \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Reproducing the test situation}\label{sec:cutoffs}
+A model trained on whole user histories would learn from information that does not exist on 20 November.
+So we simulate the test snapshot at 34 cutoff dates $T$, one per day from 8 October to 10 November
+(\cref{fig:cutoff}). At each $T$:
+\begin{itemize}
+  \item \textbf{eligible users} were active before $T$ and have not cancelled before $T$, exactly like test
+        users;
+  \item \textbf{features} use only events strictly before $T$, with the same code as for the test
+        ($T$ = 20 November);
+  \item \textbf{target}: 1 if the user cancels in the 10 days starting at $T$, 0 otherwise.
+\end{itemize}
+10 November is the last date with a fully observed 10-day window, and 8 October leaves at least one week of
+history. We get 514,037 user\,$\times$\,date rows for 18,058 distinct users, with 5.16\% of churn. The churn
+rate is stable across dates, from 6.7\% to 4.3\% (\cref{fig:rate}), so we can pool all the dates.
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[font=\scriptsize]
+    \draw[thick,-{Stealth[length=1.8mm]}] (0,0) -- (7.4,0) node[right] {time};
+    \fill[blue!12] (0,-0.22) rectangle (4.6,0.22);
+    \fill[red!15] (4.6,-0.22) rectangle (6.6,0.22);
+    \draw[thick] (4.6,-0.35) -- (4.6,0.35) node[above] {cutoff $T$};
+    \draw (6.6,-0.3) -- (6.6,0.3) node[above] {$T{+}10$\,d};
+    \node at (2.3,0) {features: events before $T$};
+    \node at (5.6,0) {target};
+    \draw (0,-0.3) -- (0,0.3) node[above] {1 Oct};
+    \node[below=6pt, align=center] at (3.9,0) {train: 34 cutoffs $T$ = 8 Oct, 9 Oct, \dots, 10 Nov\\ test: $T$ = 20 Nov};
+  \end{tikzpicture}
+  \caption{One simulated snapshot. We apply the same construction at every cutoff of the training period and
+  at 20 November for the test set.}
+  \label{fig:cutoff}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[width=0.98\linewidth, height=3.6cm, font=\scriptsize,
+        ymin=0, ymax=7.5, ylabel={10-day churn (\%)}, xlabel={cutoff date},
+        xmin=0, xmax=33, xtick={0,7,14,21,28,33},
+        xticklabels={8 Oct,15 Oct,22 Oct,29 Oct,5 Nov,10 Nov},
+        grid=major, grid style={gray!20}, every axis plot/.append style={thick}]
+      \addplot[blue!60!black, mark=*, mark size=0.9pt] coordinates {
+        (0,6.68)(1,6.54)(2,6.30)(3,5.79)(4,5.34)(5,5.22)(6,5.34)(7,5.57)(8,5.58)(9,5.67)
+        (10,5.37)(11,5.10)(12,5.03)(13,5.29)(14,5.36)(15,5.34)(16,5.41)(17,5.16)(18,4.86)(19,4.62)
+        (20,4.92)(21,5.23)(22,5.23)(23,5.08)(24,4.92)(25,4.59)(26,4.38)(27,4.54)(28,4.76)(29,4.94)
+        (30,4.88)(31,4.60)(32,4.28)(33,4.34)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{10-day churn rate of eligible users at each cutoff (12,780 to 15,575 eligible users per date).}
+  \label{fig:rate}
+\end{figure}
+
+\subsection{How users cancel}\label{sec:mechanism}
+For every cancellation in the training logs, we looked at the page visited just before. It is \emph{always}
+one of four pages: Downgrade, Roll Advert, Settings or Thumbs Down. For each of them, \cref{tab:pcancel} gives
+the share of visits directly followed by a cancellation and the share of all cancellations that come after
+this page. Downgrade comes before 42\% of cancellations. Adverts shown to free users come before 23\% of them,
+even though only 0.36\% of these adverts are followed by a cancel: free users simply see a very large number of
+adverts. So a user who visits these pages often has more chances to cancel. However, the rates stay low
+(2.1\% at most): two users with the same behaviour can end up differently, and part of churn cannot be
+predicted.
+
+\begin{table}[ht]
+\centering
+\caption{The four pages that come before cancellations (training logs). \emph{Visits followed by a cancel}:
+share of the visits to this page that are directly followed by a cancellation. \emph{Share of all cancels}:
+share of the 4,271 cancellations that come right after this page.}
+\label{tab:pcancel}
+\footnotesize
+\begin{tabular}{llrrr}
+\toprule
+Page & Level & Visits & \shortstack[r]{Visits followed\\by a cancel} & \shortstack[r]{Share of\\all cancels} \\
+\midrule
+Downgrade   & paid & 124,248 & 1.44\% & 41.9\% \\
+Roll Advert & free & 269,627 & 0.36\% & 22.9\% \\
+Roll Advert & paid &  15,210 & 2.11\% &  7.5\% \\
+Settings    & free &  26,137 & 0.80\% &  4.9\% \\
+Settings    & paid &  75,054 & 0.67\% & 11.8\% \\
+Thumbs Down & free &  42,692 & 0.48\% &  4.8\% \\
+Thumbs Down & paid & 122,272 & 0.22\% &  6.2\% \\
+\midrule
+Total & & 675,240 & 0.63\% & 100.0\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Behavioural features}\label{sec:features}
+At each cutoff, we describe each user with 289 simple features, all computed from events before $T$
+(\cref{tab:features}). We compute counts over the last 1, 3, 7, 14 and 21 days and over the whole history,
+because users who are about to leave often change their behaviour in their last days. The four pages of
+\cref{tab:pcancel} appear in every family: we count them on each window, divide them by the number of songs
+played (an advert every 3 songs is not the same as one every 30), measure the time since the last visit and
+count them in the last session.
+
+\begin{table}[ht]
+\centering
+\caption{The 289 behavioural features, all computed on events before $T$.}
+\label{tab:features}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}p{1.6cm}X@{}}
+\toprule
+Family & Content and rationale \\
+\midrule
+Window counts & events, sessions, listening time, active days, visits to each of the 18 pages: activity
+level at several time scales \\
+Ratios & adverts, thumbs up and down, downgrades per song; share of thumbs up (\feat{pos\_share}); events per
+active day: quality of the experience, independent of volume \\
+Trends & last 7 days vs.\ history, last 7 vs.\ previous 7 days: disengagement before leaving \\
+Recency & days since last activity, registration, last Downgrade, advert, thumbs down, error, Settings \\
+Sessions & content of the last session, mean duration, mean / max gap between sessions \\
+Profile & current level, share of paid activity, gender, device, browser \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Validation without data leakage}
+The same user appears at up to 34 dates, and each target looks 10 days ahead. A random split would put the same
+user, and information from the future, in both training and validation. Instead, we use:
+\begin{itemize}
+  \item 3 validation dates $V$: 31 October, 5 and 10 November;
+  \item 5 folds of \textbf{users}: a user is never in training and validation at the same time;
+  \item training only on cutoffs at least 10 days before $V$, so that their targets are fully known before $V$.
+\end{itemize}
+
+\subsection{Choice of the learning algorithm}\label{sec:model}
+Before any tuning, we compared four families of models with this protocol, on one validation date
+(10 November, 5 user folds), with the same data and reasonable settings for each (\cref{tab:algos}).
+The two gradient-boosting libraries are the best. Logistic regression is linear, so it cannot capture
+interactions such as \emph{advert $\times$ paid subscription} (\cref{sec:mechanism}), and it loses 0.03 of
+balanced accuracy. The random forest is 0.016 behind. \textbf{LightGBM} and XGBoost are tied; we chose
+LightGBM because it handles categorical variables (level, gender, device, browser) and missing values
+directly.
+
+\begin{table}[ht]
+\centering
+\caption{Comparison of learning algorithms (validation date 10 November, 5 user folds). BA: balanced accuracy
+  with the mean-probability threshold (\cref{sec:threshold}).}
+\label{tab:algos}
+\footnotesize
+\begin{tabular}{lc}
+\toprule
+Algorithm & BA \\
+\midrule
+Logistic regression (penalised) & 0.674 \\
+Random forest & 0.688 \\
+XGBoost & 0.704 \\
+\textbf{LightGBM} & \textbf{0.704} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Hyperparameter optimisation}\label{sec:tuning}
+The signal is weak and noisy (\cref{sec:mechanism}), so the main risk is overfitting. We kept cautious
+settings (\cref{tab:params}): few leaves, at least 500 rows per leaf, a low learning rate and an L2 penalty.
+We set them by hand, then checked them with an \textbf{Optuna} search (60 trials or 15 minutes, whichever
+comes first). Optuna found very similar settings (9 leaves) with the same balanced accuracy (0.697 vs.\
+0.696), a difference much smaller than the variation between validation dates. We therefore kept the
+\textbf{manual settings}, not Optuna's. The final model is trained on all 34 cutoffs and averaged over 5 random
+seeds.
+
+\begin{table}[ht]
+\centering
+\caption{Retained LightGBM settings (manual, confirmed by Optuna) and their purpose.}
+\label{tab:params}
+\footnotesize
+\begin{tabularx}{\linewidth}{@{}lrX@{}}
+\toprule
+Parameter & Value & Effect \\
+\midrule
+\feat{num\_leaves} & 7 & very simple trees, strong interactions only \\
+\feat{min\_child\_samples} & 500 & each rule covers $\geq$ 500 rows \\
+learning rate $\times$ rounds & 0.01 $\times$ 800 & slow, progressive fit \\
+feature / bagging fraction & 0.5 / 0.8 & each tree sees part of the data \\
+L2 penalty, min.\ hessian & 10 / 5 & no extreme leaf values \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Decision threshold}\label{sec:threshold}
+With about 5\% of churners, the usual 0.5 threshold would flag almost nobody. Balanced accuracy gives each
+class the same total weight, so missing a churner costs much more than flagging a non-churner by mistake.
+A user should therefore be flagged when their predicted probability is higher than the churn rate of the
+population. We estimate this rate by the \textbf{mean predicted probability} on the test set, so
+the threshold has nothing to tune.
+
+%% =====================================================================
+\section{Results and Future Potential}\label{sec:results}
+%% =====================================================================
+
+\subsection{Answering the challenge}
+\Cref{tab:cv} shows the cross-validation scores, with the threshold that we actually apply to the test set.
+
+\begin{table}[ht]
+\centering
+\caption{Cross-validation by validation date (user folds, time-respecting training).}
+\label{tab:cv}
+\footnotesize
+\begin{tabular}{lc}
+\toprule
+Validation date & BA \\
+\midrule
+31 October & 0.686 \\
+5 November & 0.698 \\
+10 November & 0.704 \\
+\midrule
+\textbf{Mean} & \textbf{0.696} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The balanced accuracy changes by less than 0.02 between the three dates, so the model does not depend on one
+particular period.
+
+On the test set, the final model flags 1,034 of the 2,904 users (35.6\%) with a threshold of 0.067. The
+anonymous pseudo-user with no logged-in event is predicted 0. Only about 5\% of users churn, but with balanced
+accuracy a missed churner costs much more than a false alarm, so it is normal to flag a third of the users.
+
+\subsection{Demonstrating the findings}
+\Cref{fig:importance} shows the features the model uses most. The most important ones are about two of the
+pages of \cref{tab:pcancel}: \textbf{thumbs down} (over the last 21 days and per day) and \textbf{adverts}
+(per song, per day, in total). This confirms \cref{sec:mechanism}. Next come satisfaction (thumbs up per song),
+the rhythm of use (mean gap between sessions, recent sessions, \feat{seen\_frac}: the fraction of the period
+in which the user was active) and the subscription (current level, share of paid activity).
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[xbar, width=0.86\linewidth, height=5.4cm, font=\scriptsize,
+        bar width=4.2pt, xmin=0, xmax=0.14, xlabel={share of total gain},
+        symbolic y coords={roll\_advert\_21d,thumbs\_down\_per\_song,downgrade\_per\_song,seen\_frac,thumbs\_down\_all,paid\_share,thumbs\_down\_14d,level,n\_sessions\_14d,mean\_gap\_h,thumbs\_up\_per\_song,roll\_advert\_all,roll\_advert\_per\_day,thumbs\_down\_per\_day,roll\_advert\_per\_song,thumbs\_down\_21d},
+        ytick=data, y tick label style={font=\tiny\ttfamily},
+        xticklabel style={/pgf/number format/fixed},
+        grid=major, grid style={gray!20}, enlarge y limits=0.04]
+      \addplot[fill=blue!45!black!70, draw=none] coordinates {
+        (0.0201,roll\_advert\_21d)(0.0202,thumbs\_down\_per\_song)(0.0209,downgrade\_per\_song)(0.0240,seen\_frac)
+        (0.0240,thumbs\_down\_all)(0.0261,paid\_share)(0.0272,thumbs\_down\_14d)(0.0294,level)
+        (0.0330,n\_sessions\_14d)(0.0371,mean\_gap\_h)(0.0576,thumbs\_up\_per\_song)(0.0587,roll\_advert\_all)
+        (0.0588,roll\_advert\_per\_day)(0.0764,thumbs\_down\_per\_day)(0.0772,roll\_advert\_per\_song)(0.1224,thumbs\_down\_21d)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Top 16 features of the final model (gain averaged over the 5 seeds). Thumbs down and adverts, two of
+  the four pages that come before cancellations, dominate.}
+  \label{fig:importance}
+\end{figure}
+
+\subsection{Interpretation}
+Once we had chosen gradient boosting, changing the library or the hyperparameters changed the scores very
+little (\cref{sec:model,sec:tuning}). Most of the work was in setting up the problem. The simulated cutoffs
+give training examples built exactly like the test ones, and the validation protocol prevents data leakage.
+Without user folds and the 10-day gap, validation scores would be too high. Counts and ratios of the four pages
+were enough. More complex variants tested with the same protocol (hand-crafted risk scores, two-stage models)
+improved balanced accuracy by less than 0.01, about the effect of one churner on the public leaderboard
+(0.005 to 0.01). So we kept the simplest version and chose it with cross-validation, not with the public
+leaderboard.
+
+\subsection{Limits and future work}
+\begin{itemize}
+  \item \textbf{Unpredictable part.} Even after one of the four pages, at most 2.1\% of visits are followed by a
+        cancellation, so part of churn cannot be predicted from behaviour.
+  \item \textbf{Future work.} The model only sees navigation logs. Prices, promotions or user satisfaction
+        surveys would probably help, as would a closer look at the last sessions before a cancellation.
+\end{itemize}
+
+\end{document}
